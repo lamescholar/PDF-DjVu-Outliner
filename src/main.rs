@@ -158,6 +158,39 @@ fn shift_outline_pages(
     (result, changed_count)
 }
 
+fn shift_lines_tab(
+    text: &str,
+    start_line: usize,
+    end_line_inclusive: usize,
+    indent_right: bool,
+) -> String {
+    let has_trailing_newline = text.ends_with('\n');
+    let mut lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
+    if lines.is_empty() {
+        return text.to_string();
+    }
+
+    let clamped_start = start_line.min(lines.len().saturating_sub(1));
+    let clamped_end = end_line_inclusive.min(lines.len().saturating_sub(1));
+    if clamped_start > clamped_end {
+        return text.to_string();
+    }
+
+    for line in &mut lines[clamped_start..=clamped_end] {
+        if indent_right {
+            line.insert(0, '\t');
+        } else if let Some(stripped) = line.strip_prefix('\t') {
+            *line = stripped.to_string();
+        }
+    }
+
+    let mut result = lines.join("\n");
+    if has_trailing_newline {
+        result.push('\n');
+    }
+    result
+}
+
 fn suggested_filename(output_text: &str, input_text: &str, fmt: DocumentFormat) -> String {
     for candidate in [output_text.trim(), input_text.trim()] {
         if !candidate.is_empty() {
@@ -290,6 +323,8 @@ fn main() {
         let apply_offset_btn = Button::with_label("Apply Offset");
         let shift_down_btn = Button::with_label("Shift Down");
         let shift_up_btn = Button::with_label("Shift Up");
+        let shift_left_btn = Button::with_label("Shift Left");
+        let shift_right_btn = Button::with_label("Shift Right");
 
         let open_level_spin = SpinButton::with_range(0.0, 20.0, 1.0);
         open_level_spin.set_value(1.0);
@@ -329,6 +364,8 @@ fn main() {
         opts_box.append(&apply_offset_btn);
         opts_box.append(&shift_down_btn);
         opts_box.append(&shift_up_btn);
+        opts_box.append(&shift_left_btn);
+        opts_box.append(&shift_right_btn);
         opts_box.append(&Label::new(Some("Open To Level (PDF):")));
         opts_box.append(&open_level_spin);
 
@@ -453,6 +490,64 @@ fn main() {
             }
         };
 
+        // Helper closure to indent or outdent selected lines, or the cursor line when unselected.
+        let apply_tab_shift = {
+            let view = raw_view.clone();
+            let buf = raw_view.buffer();
+            let status = status_label.clone();
+            move |indent_right: bool| {
+                let total_lines = buf.line_count().max(1) as usize;
+                let cursor_iter = buf.iter_at_offset(buf.cursor_position());
+                let cursor_line = cursor_iter.line().max(0) as usize;
+                let line_offset = cursor_iter.line_offset().max(0);
+
+                let (start_line, end_line) = if let Some((sel_start, sel_end)) = buf.selection_bounds() {
+                    let s_line = sel_start.line().max(0) as usize;
+                    let mut e_line = sel_end.line().max(0) as usize;
+                    if sel_end.line_offset() == 0 && e_line > s_line {
+                        e_line -= 1;
+                    }
+                    (s_line, e_line)
+                } else {
+                    (cursor_line, cursor_line)
+                };
+
+                let clamped_start = start_line.min(total_lines.saturating_sub(1));
+                let clamped_end = end_line.min(total_lines.saturating_sub(1));
+
+                let text = buf
+                    .text(&buf.start_iter(), &buf.end_iter(), true)
+                    .to_string();
+                let updated = shift_lines_tab(&text, clamped_start, clamped_end, indent_right);
+                buf.set_text(&updated);
+
+                let target_line = (cursor_line as i32).min((buf.line_count() - 1).max(0));
+                let mut restored_iter = buf
+                    .iter_at_line(target_line)
+                    .unwrap_or_else(|| buf.start_iter());
+                let mut line_end_iter = restored_iter.clone();
+                if !line_end_iter.ends_line() {
+                    line_end_iter.forward_to_line_end();
+                }
+                let max_col = line_end_iter.line_offset().max(0);
+                let adjusted_offset = if (clamped_start..=clamped_end).contains(&cursor_line) {
+                    if indent_right {
+                        line_offset.saturating_add(1)
+                    } else {
+                        line_offset.saturating_sub(1)
+                    }
+                } else {
+                    line_offset
+                };
+                restored_iter.set_line_offset(adjusted_offset.min(max_col));
+                buf.place_cursor(&restored_iter);
+                view.scroll_mark_onscreen(&buf.get_insert());
+                view.grab_focus();
+
+                status.set_text("");
+            }
+        };
+
         {
             let shift_fn = apply_page_shift.clone();
             shift_down_btn.connect_clicked(move |_| shift_fn(1, true, None));
@@ -461,6 +556,16 @@ fn main() {
         {
             let shift_fn = apply_page_shift.clone();
             shift_up_btn.connect_clicked(move |_| shift_fn(-1, true, None));
+        }
+
+        {
+            let tab_fn = apply_tab_shift.clone();
+            shift_left_btn.connect_clicked(move |_| tab_fn(false));
+        }
+
+        {
+            let tab_fn = apply_tab_shift;
+            shift_right_btn.connect_clicked(move |_| tab_fn(true));
         }
 
         {
