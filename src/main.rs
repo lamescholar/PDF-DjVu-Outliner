@@ -4,7 +4,7 @@ use gtk4::gdk::{Display, Key, ModifierType};
 use gtk4::{
     gio, glib, prelude::*, Application, ApplicationWindow, Box as GtkBox, Button, ComboBoxText,
     CssProvider, Entry, EventControllerKey, FileChooserAction, FileChooserDialog, Grid, Label,
-    Orientation, ResponseType, ScrolledWindow, SpinButton, TextView, WrapMode,
+    Orientation, PropagationPhase, ResponseType, ScrolledWindow, SpinButton, TextView, WrapMode,
     STYLE_PROVIDER_PRIORITY_APPLICATION,
 };
 use outline::{
@@ -595,11 +595,11 @@ fn main() {
             let right_btn = shift_right_btn.clone();
 
             let key_controller = EventControllerKey::new();
+            key_controller.set_propagation_phase(PropagationPhase::Capture);
             key_controller.connect_key_pressed(move |_, keyval, _, state| {
-                let ctrl_only = state.contains(ModifierType::CONTROL_MASK)
-                    && !state.intersects(ModifierType::SHIFT_MASK | ModifierType::ALT_MASK);
-
-                if !ctrl_only {
+                let has_ctrl = state.contains(ModifierType::CONTROL_MASK);
+                let has_alt = state.contains(ModifierType::ALT_MASK);
+                if !has_ctrl || has_alt {
                     return glib::Propagation::Proceed;
                 }
 
