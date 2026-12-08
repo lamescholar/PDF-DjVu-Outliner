@@ -1,12 +1,11 @@
 mod outline;
 
-use gtk4::gdk::Display;
-use gtk4::gio;
-use gtk4::prelude::*;
+use gtk4::gdk::{Display, Key, ModifierType};
 use gtk4::{
-    Application, ApplicationWindow, Box as GtkBox, Button, ComboBoxText, CssProvider, Entry,
-    FileChooserAction, FileChooserDialog, Grid, Label, Orientation, ResponseType, ScrolledWindow,
-    SpinButton, TextView, WrapMode, STYLE_PROVIDER_PRIORITY_APPLICATION,
+    gio, glib, prelude::*, Application, ApplicationWindow, Box as GtkBox, Button, ComboBoxText,
+    CssProvider, Entry, EventControllerKey, FileChooserAction, FileChooserDialog, Grid, Label,
+    Orientation, ResponseType, ScrolledWindow, SpinButton, TextView, WrapMode,
+    STYLE_PROVIDER_PRIORITY_APPLICATION,
 };
 use outline::{
     apply_formatted_bookmarks, extract_tabulated_bookmarks, generate_outline_preview,
@@ -82,7 +81,7 @@ fn build_font_css(font_family: &str, font_size_pt: u32) -> String {
     let escaped_family = font_family.replace('\\', "\\\\").replace('"', "\\\"");
     format!(
         "
-        * {{
+- {{
             font-size: 11pt;
         }}
         textview.outline-editor,
@@ -586,6 +585,45 @@ fn main() {
                 let delta = spin.value().round() as i64;
                 shift_fn(delta, false, Some(&spin));
             });
+        }
+
+        // Ctrl+Arrow shortcuts for Shift Down / Shift Up / Shift Left / Shift Right
+        {
+            let down_btn = shift_down_btn.clone();
+            let up_btn = shift_up_btn.clone();
+            let left_btn = shift_left_btn.clone();
+            let right_btn = shift_right_btn.clone();
+
+            let key_controller = EventControllerKey::new();
+            key_controller.connect_key_pressed(move |_, keyval, _, state| {
+                let ctrl_only = state.contains(ModifierType::CONTROL_MASK)
+                    && !state.intersects(ModifierType::SHIFT_MASK | ModifierType::ALT_MASK);
+
+                if !ctrl_only {
+                    return glib::Propagation::Proceed;
+                }
+
+                match keyval {
+                    Key::Down | Key::KP_Down => {
+                        down_btn.emit_clicked();
+                        glib::Propagation::Stop
+                    }
+                    Key::Up | Key::KP_Up => {
+                        up_btn.emit_clicked();
+                        glib::Propagation::Stop
+                    }
+                    Key::Left | Key::KP_Left => {
+                        left_btn.emit_clicked();
+                        glib::Propagation::Stop
+                    }
+                    Key::Right | Key::KP_Right => {
+                        right_btn.emit_clicked();
+                        glib::Propagation::Stop
+                    }
+                    _ => glib::Propagation::Proceed,
+                }
+            });
+            window.add_controller(key_controller);
         }
 
         // Font family changes (selecting a preset or typing in the entry)
