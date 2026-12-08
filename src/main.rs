@@ -82,7 +82,9 @@ fn build_font_css(font_family: &str, font_size_pt: u32) -> String {
     let escaped_family = font_family.replace('\\', "\\\\").replace('"', "\\\"");
     format!(
         "
-- {{ font-size: 11pt; }}
+        * {{
+            font-size: 11pt;
+        }}
         textview.outline-editor,
         textview.outline-editor text {{
             font-family: \"{escaped_family}\", monospace;
@@ -465,21 +467,23 @@ fn main() {
                     .text(&buf.start_iter(), &buf.end_iter(), true)
                     .to_string();
                 let (updated, _count) = shift_outline_pages(&text, start_line, end_line, delta);
-                buf.set_text(&updated);
-
-                // Restore cursor onto its previous line and column (clamped to the updated line length)
-                let target_line = (cursor_line as i32).min((buf.line_count() - 1).max(0));
-                let mut restored_iter = buf
-                    .iter_at_line(target_line)
-                    .unwrap_or_else(|| buf.start_iter());
-                let mut line_end_iter = restored_iter.clone();
-                if !line_end_iter.ends_line() {
-                    line_end_iter.forward_to_line_end();
+                if updated != text {
+                    buf.set_text(&updated);
                 }
-                let max_col = line_end_iter.line_offset().max(0);
-                restored_iter.set_line_offset(line_offset.min(max_col));
-                buf.place_cursor(&restored_iter);
-                view.scroll_mark_onscreen(&buf.get_insert());
+
+                // Restore cursor onto its previous line and column (clamped to valid bounds)
+                let max_line = (buf.line_count() - 1).max(0);
+                let target_line = (cursor_line as i32).min(max_line);
+                if let Some(mut restored_iter) = buf.iter_at_line(target_line) {
+                    let mut line_end_iter = restored_iter.clone();
+                    if !line_end_iter.ends_line() {
+                        line_end_iter.forward_to_line_end();
+                    }
+                    let max_col = line_end_iter.line_offset().max(0);
+                    restored_iter.set_line_offset(line_offset.clamp(0, max_col));
+                    buf.place_cursor(&restored_iter);
+                    view.scroll_mark_onscreen(&buf.get_insert());
+                }
                 view.grab_focus();
 
                 if let Some(spin) = reset_offset_spin {
@@ -514,36 +518,43 @@ fn main() {
 
                 let clamped_start = start_line.min(total_lines.saturating_sub(1));
                 let clamped_end = end_line.min(total_lines.saturating_sub(1));
+                if clamped_start > clamped_end {
+                    return;
+                }
 
                 let text = buf
                     .text(&buf.start_iter(), &buf.end_iter(), true)
                     .to_string();
                 let updated = shift_lines_tab(&text, clamped_start, clamped_end, indent_right);
-                buf.set_text(&updated);
-
-                let target_line = (cursor_line as i32).min((buf.line_count() - 1).max(0));
-                let mut restored_iter = buf
-                    .iter_at_line(target_line)
-                    .unwrap_or_else(|| buf.start_iter());
-                let mut line_end_iter = restored_iter.clone();
-                if !line_end_iter.ends_line() {
-                    line_end_iter.forward_to_line_end();
+                if updated != text {
+                    buf.set_text(&updated);
                 }
-                let max_col = line_end_iter.line_offset().max(0);
-                let adjusted_offset = if (clamped_start..=clamped_end).contains(&cursor_line) {
-                    if indent_right {
-                        line_offset.saturating_add(1)
-                    } else {
-                        line_offset.saturating_sub(1)
-                    }
-                } else {
-                    line_offset
-                };
-                restored_iter.set_line_offset(adjusted_offset.min(max_col));
-                buf.place_cursor(&restored_iter);
-                view.scroll_mark_onscreen(&buf.get_insert());
-                view.grab_focus();
 
+                let max_line = (buf.line_count() - 1).max(0);
+                let target_line = (cursor_line as i32).min(max_line);
+                if let Some(mut restored_iter) = buf.iter_at_line(target_line) {
+                    let mut line_end_iter = restored_iter.clone();
+                    if !line_end_iter.ends_line() {
+                        line_end_iter.forward_to_line_end();
+                    }
+                    let max_col = line_end_iter.line_offset().max(0);
+                    let adjusted_offset = if (clamped_start..=clamped_end).contains(&cursor_line) {
+                        if indent_right {
+                            line_offset.saturating_add(1)
+                        } else {
+                            line_offset.saturating_sub(1)
+                        }
+                    } else {
+                        line_offset
+                    }
+                    .clamp(0, max_col);
+
+                    restored_iter.set_line_offset(adjusted_offset);
+                    buf.place_cursor(&restored_iter);
+                    view.scroll_mark_onscreen(&buf.get_insert());
+                }
+
+                view.grab_focus();
                 status.set_text("");
             }
         };
