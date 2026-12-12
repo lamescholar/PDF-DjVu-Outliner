@@ -98,32 +98,33 @@ fn apply_font_css(provider: &CssProvider, settings: &AppSettings) {
     provider.load_from_data(&build_font_css(&settings.font_family, settings.font_size_pt));
 }
 
-fn shift_line_page_number(line: &str, delta: i64) -> Option<String> {
+fn trailing_page_span(line: &str) -> Option<(usize, usize)> {
     let trimmed_end = line.trim_end();
-    let digit_start = trimmed_end
+    let start = trimmed_end
         .char_indices()
         .rev()
         .take_while(|(_, ch)| ch.is_ascii_digit())
-        .last()
-        .map(|(idx, _)| idx)?;
+        .last()?
+        .0;
 
-    // Ensure the number is a standalone trailing page token (preceded by whitespace, dot, or separator)
-    if digit_start > 0 {
-        let prev_char = trimmed_end[..digit_start].chars().next_back()?;
-        if prev_char.is_ascii_alphanumeric() {
-            return None;
-        }
+    if start > 0
+        && trimmed_end[..start]
+            .chars()
+            .next_back()?
+            .is_ascii_alphanumeric()
+    {
+        return None;
     }
 
-    let num_str = &trimmed_end[digit_start..];
-    let current_page: i64 = num_str.parse().ok()?;
-    let shifted_page = (current_page.saturating_add(delta)).max(1);
+    trimmed_end[start..].parse::<i64>().ok()?;
+    Some((start, trimmed_end.len()))
+}
 
-    let mut updated = String::with_capacity(line.len() + 4);
-    updated.push_str(&trimmed_end[..digit_start]);
-    updated.push_str(&shifted_page.to_string());
-    updated.push_str(&line[trimmed_end.len()..]);
-    Some(updated)
+fn shift_line_page_number(line: &str, delta: i64) -> Option<String> {
+    let (start, end) = trailing_page_span(line)?;
+    let page = line[start..end].parse::<i64>().ok()?;
+    let shifted = page.saturating_add(delta).max(1);
+    Some(format!("{}{shifted}{}", &line[..start], &line[end..]))
 }
 
 fn shift_outline_pages(
@@ -190,6 +191,44 @@ fn shift_lines_tab(
         result.push('\n');
     }
     result
+}
+
+fn join_lines(text: &str, line_idx: usize) -> (String, bool) {
+    let has_trailing_newline = text.ends_with('\n');
+    let mut lines: Vec<String> = text.lines().map(|l| l.to_string()).collect();
+    if lines.len() < 2 || line_idx == 0 || line_idx >= lines.len() {
+        return (text.to_string(), false);
+    }
+
+    // Do nothing if the cursor is on a line ending with a page number.
+    if trailing_page_span(&lines[line_idx]).is_some() {
+        return (text.to_string(), false);
+    }
+
+    let part = lines[line_idx].trim();
+    if part.is_empty() {
+        return (text.to_string(), false);
+    }
+
+    let prev = &lines[line_idx - 1];
+    let merged = if let Some((p_start, p_end)) = trailing_page_span(prev) {
+        let head = prev[..p_start].trim_end();
+        let sep = if head.is_empty() { "" } else { " " };
+        format!("{head}{sep}{part} {}{}", &prev[p_start..p_end], &prev[p_end..])
+    } else {
+        let head = prev.trim_end();
+        let sep = if head.is_empty() { "" } else { " " };
+        format!("{head}{sep}{part}")
+    };
+
+    lines[line_idx - 1] = merged;
+    lines.remove(line_idx);
+
+    let mut result = lines.join("\n");
+    if has_trailing_newline {
+        result.push('\n');
+    }
+    (result, true)
 }
 
 fn suggested_filename(output_text: &str, input_text: &str, fmt: DocumentFormat) -> String {
@@ -587,18 +626,44 @@ fn main() {
             });
         }
 
-        // Ctrl+Arrow shortcuts for Shift Down / Shift Up / Shift Left / Shift Right
+        // Ctrl+Arrow shortcuts + F2 join_lines
         {
             let down_btn = shift_down_btn.clone();
             let up_btn = shift_up_btn.clone();
             let left_btn = shift_left_btn.clone();
             let right_btn = shift_right_btn.clone();
+            let view = raw_view.clone();
+            let buf = raw_view.buffer();
+            let status = status_label.clone();
 
             let key_controller = EventControllerKey::new();
             key_controller.set_propagation_phase(PropagationPhase::Capture);
             key_controller.connect_key_pressed(move |_, keyval, _, state| {
                 let has_ctrl = state.contains(ModifierType::CONTROL_MASK);
                 let has_alt = state.contains(ModifierType::ALT_MASK);
+                let has_shift = state.contains(ModifierType::SHIFT_MASK);
+
+                if !has_ctrl && !has_alt && !has_shift && keyval == Key::F2 {
+                    let cursor_line = buf.iter_at_offset(buf.cursor_position()).line().max(0) as usize;
+                    let text = buf
+                        .text(&buf.start_iter(), &buf.end_iter(), true)
+                        .to_string();
+
+                    let (updated, changed) = join_lines(&text, cursor_line);
+                    if changed && updated != text {
+                        buf.set_text(&updated);
+                        let target_line = (cursor_line.saturating_sub(1) as i32)
+                            .min((buf.line_count() - 1).max(0));
+                        if let Some(iter) = buf.iter_at_line(target_line) {
+                            buf.place_cursor(&iter);
+                            view.scroll_mark_onscreen(&buf.get_insert());
+                        }
+                        view.grab_focus();
+                        status.set_text("");
+                    }
+                    return glib::Propagation::Stop;
+                }
+
                 if !has_ctrl || has_alt {
                     return glib::Propagation::Proceed;
                 }
