@@ -200,26 +200,14 @@ fn join_lines(text: &str, line_idx: usize) -> (String, bool) {
         return (text.to_string(), false);
     }
 
-    // Do nothing if the cursor is on a line ending with a page number.
-    if trailing_page_span(&lines[line_idx]).is_some() {
-        return (text.to_string(), false);
-    }
-
     let part = lines[line_idx].trim();
     if part.is_empty() {
         return (text.to_string(), false);
     }
 
     let prev = &lines[line_idx - 1];
-    let merged = if let Some((p_start, p_end)) = trailing_page_span(prev) {
-        let head = prev[..p_start].trim_end();
-        let sep = if head.is_empty() { "" } else { " " };
-        format!("{head}{sep}{part} {}{}", &prev[p_start..p_end], &prev[p_end..])
-    } else {
-        let head = prev.trim_end();
-        let sep = if head.is_empty() { "" } else { " " };
-        format!("{head}{sep}{part}")
-    };
+    let sep = if prev.ends_with('\t') { " " } else { "" };
+    let merged = format!("{prev}{sep}{part}");
 
     lines[line_idx - 1] = merged;
     lines.remove(line_idx);
