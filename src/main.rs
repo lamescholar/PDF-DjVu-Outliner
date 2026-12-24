@@ -205,9 +205,8 @@ fn join_lines(text: &str, line_idx: usize) -> (String, bool) {
         return (text.to_string(), false);
     }
 
-    let prev = &lines[line_idx - 1];
-    let sep = if prev.ends_with('\t') { " " } else { "" };
-    let merged = format!("{prev}{sep}{part}");
+    let prev = lines[line_idx - 1].trim_end();
+    let merged = format!("{prev} {part}");
 
     lines[line_idx - 1] = merged;
     lines.remove(line_idx);
